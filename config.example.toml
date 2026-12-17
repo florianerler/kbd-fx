@@ -5,10 +5,12 @@
 led = "platform::kbd_backlight"
 keyboard = "/dev/input/by-path/platform-i8042-serio-0-event-kbd"
 
-[evening]            # abends beim Tippen dim, nach typing_timeout Sekunden wieder aus
+[evening]            # nachts beim Tippen hell, nach typing_timeout Sekunden gedimmt
 start = "19:00"
 end = "07:00"
 typing_timeout = 5.0
+typing_level = 2     # Helligkeit beim Tippen (0-2)
+idle_level = 1       # Helligkeit ohne Eingabe (0-2, 0 = aus)
 
 [cpu]                # Puls ab "on" % Last fuer "sustain" Sekunden, Ende unter "off" %
 enabled = true

@@ -2,13 +2,14 @@
 """kbd-fx: Effekte fuer die (einfarbige, 3-stufige) Tastaturbeleuchtung.
 
 Prioritaeten (hoechste zuerst):
+  0. Standby, oder Bildschirm aus am Netzteil -> immer aus
   1. Akku kritisch       -> Dauer-Herzschlag (ueberstimmt alles)
   2. Overlay-Blinks      -> Hyprland-Events, Netzteil, Akku voll/niedrig
   3. Laden               -> Atmen fuer die ersten N Sekunden nach dem Einstecken
   4. CPU-Last            -> Puls, Tempo abhaengig von der Last (nicht waehrend Tippen)
-  5. Basis               -> abends beim Tippen dim, sonst aus
+  5. Basis               -> nachts beim Tippen hell, sonst gedimmt; tagsueber aus
 
-Keine externen Abhaengigkeiten (Python >= 3.11, brightnessctl).
+Keine Python-Zusatzpakete (Python >= 3.11, brightnessctl, gdbus, systemd-inhibit).
 Aufruf:  kbd-fx [--config PFAD] [--demo]
 """
 import argparse
@@ -29,7 +30,8 @@ DEFAULTS = {
         "led": "platform::kbd_backlight",
         "keyboard": "/dev/input/by-path/platform-i8042-serio-0-event-kbd",
     },
-    "evening": {"start": "19:00", "end": "07:00", "typing_timeout": 5.0},
+    "evening": {"start": "19:00", "end": "07:00", "typing_timeout": 5.0,
+                "typing_level": 2, "idle_level": 1},
     "cpu": {
         "enabled": True,
         "on": 70.0,
@@ -111,6 +113,8 @@ class Daemon:
         except ValueError:
             self.level = None
         self.wake = asyncio.Event()
+        self.sleeping = False
+        self.screen_off = False
         self.overlays = collections.deque()
         self.typing_until = 0.0
         self.breathe_until = 0.0
@@ -123,7 +127,12 @@ class Daemon:
         self.ev_end = parse_hm(cfg["evening"]["end"])
 
     # ---------- Ausgabe ----------
+    def is_dark(self):
+        return self.sleeping or (self.screen_off and self.plugged)
+
     async def set_level(self, n):
+        if self.is_dark():  # auch laufende Effekte duerfen nicht wieder einschalten
+            n = 0
         # gegen den echten Wert vergleichen (Fn-Taste/Resume koennen ihn aendern)
         try:
             if int(rd(self.led_path, "-1")) == n:
@@ -182,6 +191,11 @@ class Daemon:
     async def render(self):
         while True:
             self.wake.clear()
+            if self.is_dark():
+                self.overlays.clear()
+                await self.set_level(0)
+                await self.wait_wake(30.0)
+                continue
             if self.critical:
                 self.overlays.clear()
                 await self.play(HEARTBEAT, abortable=True)
@@ -191,7 +205,10 @@ class Daemon:
                 continue
             now = time.monotonic()
             typing = now < self.typing_until
-            base = 1 if (typing and self.is_evening()) else 0
+            ev = self.cfg["evening"]
+            base = 0
+            if self.is_evening():
+                base = ev["typing_level"] if typing else ev["idle_level"]
             if now < self.breathe_until and not typing:
                 await self.play(BREATHE, abortable=True)
                 continue
@@ -315,6 +332,7 @@ class Daemon:
         full_done = self.plugged and is_full(cap, status)
         last_warn = None if self.plugged or cap > b["warn"] else bucket(cap)
         self.critical = (not self.plugged) and cap <= b["critical"]
+        self.wake.set()  # Startzustand sofort anzeigen (sonst wartet render() bis zu 30 s)
         while True:
             await asyncio.sleep(b["poll"])
             cap, status, plugged = read()
@@ -342,6 +360,63 @@ class Daemon:
             if crit != self.critical:
                 self.critical = crit
                 self.wake.set()
+
+    async def screen_task(self):
+        """Bildschirm aus = alle angeschlossenen Ausgaenge stehen auf DPMS Off."""
+        while True:
+            states = [
+                rd(p.parent / "dpms")
+                for p in Path("/sys/class/drm").glob("card*-*/status")
+                if rd(p) == "connected"
+            ]
+            off = bool(states) and all(s == "Off" for s in states)
+            if off != self.screen_off:
+                self.screen_off = off
+                self.wake.set()
+            await asyncio.sleep(1)
+
+    async def sleep_task(self):
+        """Vor dem Standby ausschalten. Ein Delay-Inhibitor haelt logind so lange auf."""
+        async def inhibit():
+            return await asyncio.create_subprocess_exec(
+                "systemd-inhibit", "--what=sleep", "--mode=delay", "--who=kbd-fx",
+                "--why=Tastaturlicht ausschalten", "sleep", "infinity",
+                start_new_session=True,
+            )
+
+        def release(proc):
+            if proc and proc.returncode is None:
+                os.killpg(proc.pid, signal.SIGTERM)  # samt "sleep", sonst bleibt der Lock
+
+        monitor = lock = None
+        try:
+            monitor = await asyncio.create_subprocess_exec(
+                "gdbus", "monitor", "--system", "--dest", "org.freedesktop.login1",
+                "--object-path", "/org/freedesktop/login1",
+                stdout=asyncio.subprocess.PIPE,
+            )
+            lock = await inhibit()
+            async for raw in monitor.stdout:
+                line = raw.decode(errors="ignore")
+                if "Manager.PrepareForSleep" not in line:
+                    continue
+                self.sleeping = "true" in line
+                self.wake.set()
+                if self.sleeping:
+                    log("Standby: Tastaturlicht aus")
+                    self.overlays.clear()
+                    await self.set_level(0)
+                    release(lock)
+                    await lock.wait()
+                else:
+                    log("Aufgewacht")
+                    lock = await inhibit()
+            raise RuntimeError("gdbus monitor beendet")
+        finally:
+            self.sleeping = False
+            release(lock)
+            if monitor and monitor.returncode is None:
+                monitor.terminate()
 
     def hypr_socket(self):
         rt = os.environ.get("XDG_RUNTIME_DIR", f"/run/user/{os.getuid()}")
@@ -426,7 +501,8 @@ async def main_async(args):
     if args.demo:
         await demo(d)
         return
-    jobs = [("render", d.render), ("input", d.input_task)]
+    jobs = [("render", d.render), ("input", d.input_task), ("sleep", d.sleep_task),
+            ("screen", d.screen_task)]
     if cfg["cpu"]["enabled"]:
         jobs.append(("cpu", d.cpu_task))
     if cfg["battery"]["enabled"]:

@@ -10,13 +10,16 @@ Effekte für die Tastaturbeleuchtung unter Linux (Hyprland): Die einfarbige,
 - **CPU-Last:** Puls, dessen Tempo mit der Last steigt
 - **Hyprland-Events:** Blinks bei Workspace-Wechsel, dringenden Fenstern,
   Monitor an/aus und Fullscreen
-- **Abends:** dezente Beleuchtung beim Tippen, sonst aus
+- **Nachts:** hell beim Tippen, sonst gedimmt (Stufen einstellbar)
+- **Standby:** Beleuchtung geht vor dem Suspend aus
+- **Bildschirm aus:** am Netzteil geht die Beleuchtung mit dem Bildschirm aus
 
 ## Voraussetzungen
 
 - Linux mit Hyprland
 - Python 3.11 oder neuer
 - `brightnessctl`
+- `gdbus` (glib2) und `systemd-inhibit` (systemd) für das Ausschalten im Standby
 - Eine Tastatur mit steuerbarer Hintergrundbeleuchtung (`/sys/class/leds/*kbd_backlight`)
 - Leserechte auf das Tastatur-Eventdevice (Gruppe `input`)
 
