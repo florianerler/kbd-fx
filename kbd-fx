@@ -17,6 +17,7 @@ import asyncio
 import collections
 import copy
 import datetime as dt
+import math
 import os
 import signal
 import struct
@@ -31,7 +32,8 @@ DEFAULTS = {
         "keyboard": "/dev/input/by-path/platform-i8042-serio-0-event-kbd",
     },
     "evening": {"start": "19:00", "end": "07:00", "typing_timeout": 5.0,
-                "typing_level": 2, "idle_level": 1},
+                "typing_level": 2, "idle_level": 1,
+                "latitude": None, "longitude": None, "dusk": -2.0, "dawn": 2.0},
     "cpu": {
         "enabled": True,
         "on": 70.0,
@@ -94,6 +96,27 @@ def load_config(path):
 def parse_hm(s):
     h, m = s.split(":")
     return dt.time(int(h), int(m))
+
+
+def sun_elevation(ts, lat, lon):
+    """Hoehe der Sonne in Grad (Naeherungsformel, auf Bruchteile eines Grads genau)."""
+    d = ts / 86400 - 10957.5  # Tage seit J2000
+    g = math.radians(357.529 + 0.98560028 * d)
+    lam = math.radians(280.459 + 0.98564736 * d + 1.915 * math.sin(g) + 0.020 * math.sin(2 * g))
+    eps = math.radians(23.439 - 0.00000036 * d)
+    ra = math.atan2(math.cos(eps) * math.sin(lam), math.cos(lam))
+    dec = math.asin(math.sin(eps) * math.sin(lam))
+    hour = math.radians(280.46061837 + 360.98564736629 * d + lon) - ra
+    phi = math.radians(lat)
+    return math.degrees(math.asin(math.sin(phi) * math.sin(dec)
+                                  + math.cos(phi) * math.cos(dec) * math.cos(hour)))
+
+
+def is_night(ts, lat, lon, dusk, dawn):
+    """Hysterese: abends erst unter "dusk" Nacht, morgens erst ueber "dawn" wieder Tag."""
+    now = sun_elevation(ts, lat, lon)
+    rising = sun_elevation(ts + 600, lat, lon) > now
+    return now < (dawn if rising else dusk)
 
 
 def rd(path, default=""):
@@ -177,6 +200,10 @@ class Daemon:
 
     # ---------- Zustand ----------
     def is_evening(self):
+        ev = self.cfg["evening"]
+        if ev["latitude"] is not None and ev["longitude"] is not None:
+            return is_night(time.time(), ev["latitude"], ev["longitude"], ev["dusk"], ev["dawn"])
+        # ohne Standort: feste Uhrzeiten
         now = dt.datetime.now().time()
         if self.ev_start <= self.ev_end:
             return self.ev_start <= now < self.ev_end

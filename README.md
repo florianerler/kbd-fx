@@ -10,7 +10,8 @@ Effekte für die Tastaturbeleuchtung unter Linux (Hyprland): Die einfarbige,
 - **CPU-Last:** Puls, dessen Tempo mit der Last steigt
 - **Hyprland-Events:** Blinks bei Workspace-Wechsel, dringenden Fenstern,
   Monitor an/aus und Fullscreen
-- **Nachts:** hell beim Tippen, sonst gedimmt (Stufen einstellbar)
+- **Nachts:** hell beim Tippen, sonst gedimmt (Stufen einstellbar). Nacht nach
+  Sonnenstand mit Hysterese, wenn ein Standort eingetragen ist, sonst nach Uhrzeit
 - **Standby:** Beleuchtung geht vor dem Suspend aus
 - **Bildschirm aus:** am Netzteil geht die Beleuchtung mit dem Bildschirm aus
 

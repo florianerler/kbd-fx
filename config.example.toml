@@ -9,6 +9,11 @@ keyboard = "/dev/input/by-path/platform-i8042-serio-0-event-kbd"
 start = "19:00"
 end = "07:00"
 typing_timeout = 5.0
+# Mit Standort richtet sich die Nacht nach der Sonne, ohne ihn gelten start/end.
+# latitude = 48.21
+# longitude = 16.37
+dusk = -2.0          # Nacht, sobald die Sonne abends unter diese Hoehe (Grad) sinkt
+dawn = 2.0           # Tag, sobald sie morgens ueber diese Hoehe steigt
 typing_level = 2     # Helligkeit beim Tippen (0-2)
 idle_level = 1       # Helligkeit ohne Eingabe (0-2, 0 = aus)
 
